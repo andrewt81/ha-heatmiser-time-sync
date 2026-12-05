@@ -19,9 +19,20 @@
     "sensor": {"last_sync": {"name": "Last successful sync"}}
   },
   "options": {
+    "abort": {"not_loaded":"The thermostat integration is not active.","program_unavailable":"Could not read the native program.","program_unconfirmed":"Save was not confirmed. Reopen the program to check the device's values."},
+    "error": {"invalid_program":"Enter 1 to 4 periods in ascending order with valid whole-degree temperatures."},
     "step": {
       "init": {
+        "menu_options": {"settings":"Settings","program":"Heating program"}
+      },
+      "program": {
+        "title": "Heating program",
+        "description": "One period per line: HH:MM = temperature in {unit}, e.g. 06:30 = 20. The program is saved on the thermostat.",
+        "data": {"mon":"Monday","tue":"Tuesday","wed":"Wednesday","thu":"Thursday","fri":"Friday","sat":"Saturday","sun":"Sunday","weekday":"Weekdays","weekend":"Weekend"}
+      },
+      "settings": {
         "data": {
+          "enable_climate": "Enable thermostat and schedule controls",
           "sync_interval": "Synchronisation interval (hours)",
           "sync_on_start": "Synchronise when Home Assistant starts"
         },

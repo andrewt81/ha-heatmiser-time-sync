@@ -11,7 +11,7 @@ sensor for every thermostat.
 
 These thermostats are old (released in 2011) but works still very well, until they are fully working i cannot justify an additional expense for a newer device with the exact same features. Only drawback is Wifi speed limited to 802.11b and requires a separate wifi ssid/ap to not  bottleneck modern devices with latency. In my home they stay fine in an isolated VLAN/Dedicated Wifi AP together with Tuya crap
 
-This tool was intentionally developed only for clock synchronisation. Home
+This tool was originally developed for clock synchronisation. Home
 Assistant already provides all the statistics, history, and data visualisation
 needed for day-to-day monitoring, so duplicating the original project's
 database and web interface would add unnecessary complexity.
@@ -21,8 +21,8 @@ For remote control of a single thermostat, the existing
 Assistant integration can be used. When multiple thermostats must be
 controlled, the recommended approach is to use HomeKit with
 [`homebridge-heatmiser-ib`](https://github.com/iainbullock/homebridge-heatmiser-ib).
-This project therefore does not duplicate thermostat controls and remains
-focused on reliable clock synchronisation.
+Clock synchronisation remains the default. Native heating controls and schedule
+editing are an optional, independent feature.
 
 ## Supported devices
 
@@ -53,6 +53,24 @@ the Home Assistant config entry and is never exposed as an entity attribute.
 - Uses Home Assistant's configured timezone, including DST changes.
 - Continues operating other thermostats if one device is offline.
 - Exposes a **Synchronise clock** button and a **Last successful sync** sensor.
+
+## Optional thermostat controls
+
+For each device, open the integration's **Configure** screen and enable
+**Thermostat and schedule controls**. Existing entries default to clock sync only.
+The climate entity shows the active probe temperature, target, heating state
+and native switching differential. The differential and operating mode remain
+configurable only on the physical thermostat.
+
+Open **Configure → Heating program** to read and edit the thermostat's current
+program. Enter one period per line (for example `06:30 = 20`) in the device's
+temperature unit. You can edit up to four setpoint changes per day or day group.
+The editor uses the device's existing 7-day or 5+2-day program mode. Setpoints
+are whole degrees. Manual target changes use the thermostat's native override
+behavior and do not rewrite the schedule. The integration does not control hot
+water or switch the heating relay directly.
+
+The thermostat runs its saved schedule even when Home Assistant is offline.
 
 ## Credits and licence
 

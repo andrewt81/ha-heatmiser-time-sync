@@ -2,6 +2,7 @@
 
 DOMAIN = "heatmiser_time_sync"
 PLATFORMS = ["button", "sensor"]
+CONF_ENABLE_CLIMATE = "enable_climate"
 
 CONF_SYNC_INTERVAL = "sync_interval"
 CONF_SYNC_ON_START = "sync_on_start"

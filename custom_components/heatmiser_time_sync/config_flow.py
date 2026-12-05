@@ -9,6 +9,7 @@ from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PIN, CONF_PORT
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_ENABLE_CLIMATE,
     CONF_SYNC_INTERVAL,
     CONF_SYNC_ON_START,
     DEFAULT_NAME,
@@ -18,6 +19,7 @@ from .const import (
     DEFAULT_SYNC_ON_START,
     DOMAIN,
 )
+from .heating import format_program
 from .protocol import HeatmiserAuthError, HeatmiserClient, HeatmiserError
 
 
@@ -76,12 +78,21 @@ class HeatmiserConfigFlow(ConfigFlow, domain=DOMAIN):
 
 class HeatmiserOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
+        if self.config_entry.options.get(CONF_ENABLE_CLIMATE):
+            return self.async_show_menu(step_id="init", menu_options=["settings", "program"])
+        return await self.async_step_settings(user_input)
+
+    async def async_step_settings(self, user_input=None) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(data=user_input)
         return self.async_show_form(
-            step_id="init",
+            step_id="settings",
             data_schema=vol.Schema(
                 {
+                    vol.Required(
+                        CONF_ENABLE_CLIMATE,
+                        default=self.config_entry.options.get(CONF_ENABLE_CLIMATE, False),
+                    ): bool,
                     vol.Required(
                         CONF_SYNC_INTERVAL,
                         default=self.config_entry.options.get(
@@ -100,4 +111,42 @@ class HeatmiserOptionsFlow(OptionsFlow):
                     ): bool,
                 }
             ),
+        )
+
+    async def async_step_program(self, user_input=None) -> ConfigFlowResult:
+        errors = {}
+        manager = getattr(self.config_entry, "runtime_data", None)
+        if manager is None or not self.config_entry.options.get(CONF_ENABLE_CLIMATE):
+            return self.async_abort(reason="not_loaded")
+        if user_input is None:
+            try:
+                self._program_state = await manager.client.read_heating()
+            except HeatmiserError:
+                return self.async_abort(reason="program_unavailable")
+        else:
+            try:
+                await manager.client.set_program(self._program_state, user_input)
+            except ValueError:
+                errors["base"] = "invalid_program"
+            except HeatmiserError:
+                return self.async_abort(reason="program_unconfirmed")
+            else:
+                # Save the same options: program data lives only on the Heatmiser.
+                return self.async_create_entry(data=dict(self.config_entry.options))
+
+        state = self._program_state
+        defaults = user_input if user_input is not None else {
+            day: format_program(program)
+            for day, program in zip(state.days, state.programs, strict=True)
+        }
+        return self.async_show_form(
+            step_id="program",
+            description_placeholders={"unit": "°C" if state.celsius else "°F"},
+            data_schema=vol.Schema({
+                vol.Required(day, default=defaults[day]): selector.TextSelector(
+                    selector.TextSelectorConfig(multiline=True)
+                )
+                for day in state.days
+            }),
+            errors=errors,
         )

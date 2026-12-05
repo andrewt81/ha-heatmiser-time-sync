@@ -6,7 +6,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PIN, CONF_PORT
 from homeassistant.core import CoreState, HomeAssistant
 
-from .const import CONF_SYNC_ON_START, DEFAULT_SYNC_ON_START, DOMAIN, PLATFORMS
+from .const import CONF_SYNC_ON_START, DEFAULT_SYNC_ON_START
 from .coordinator import HeatmiserSyncManager
 from .protocol import HeatmiserClient
 
@@ -34,14 +34,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: HeatmiserConfigEntry) ->
                 )
             )
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await hass.config_entries.async_forward_entry_setups(entry, manager.platforms)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HeatmiserConfigEntry) -> bool:
     """Unload a Heatmiser thermostat."""
-    if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+    # Options may already have changed when the reload unloads the old entry.
+    if unload_ok := await hass.config_entries.async_unload_platforms(
+        entry, entry.runtime_data.platforms
+    ):
         entry.runtime_data.stop()
     return unload_ok
 

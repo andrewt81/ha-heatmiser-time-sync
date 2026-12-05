@@ -19,9 +19,20 @@
     "sensor": {"last_sync": {"name": "Ultima sincronizzazione riuscita"}}
   },
   "options": {
+    "abort": {"not_loaded":"Il termostato non è attivo.","program_unavailable":"Impossibile leggere il programma dal termostato.","program_unconfirmed":"Salvataggio non confermato. Riapri il programma per leggere i valori sul dispositivo."},
+    "error": {"invalid_program":"Inserisci da 1 a 4 fasce, in ordine crescente, con temperature intere valide."},
     "step": {
       "init": {
+        "menu_options": {"settings":"Impostazioni","program":"Programma riscaldamento"}
+      },
+      "program": {
+        "title": "Programma riscaldamento",
+        "description": "Una fascia per riga: HH:MM = temperatura in {unit}, ad esempio 06:30 = 20. Il programma viene salvato nel termostato.",
+        "data": {"mon":"Lunedì","tue":"Martedì","wed":"Mercoledì","thu":"Giovedì","fri":"Venerdì","sat":"Sabato","sun":"Domenica","weekday":"Giorni feriali","weekend":"Fine settimana"}
+      },
+      "settings": {
         "data": {
+          "enable_climate": "Abilita termostato e fasce orarie",
           "sync_interval": "Intervallo di sincronizzazione (ore)",
           "sync_on_start": "Sincronizza all'avvio di Home Assistant"
         },

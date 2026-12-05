@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_SYNC_INTERVAL, DEFAULT_SYNC_INTERVAL
+from .const import CONF_ENABLE_CLIMATE, CONF_SYNC_INTERVAL, DEFAULT_SYNC_INTERVAL, PLATFORMS
 from .protocol import HeatmiserClient, SyncResult
 
 _LOGGER = logging.getLogger(__name__)
@@ -23,6 +23,9 @@ class HeatmiserSyncManager:
         self.hass = hass
         self.entry = entry
         self.client = client
+        self.platforms = [*PLATFORMS, "climate"] if entry.options.get(
+            CONF_ENABLE_CLIMATE
+        ) else PLATFORMS
         self.last_result: SyncResult | None = None
         self.last_success = None
         self.last_error: str | None = None

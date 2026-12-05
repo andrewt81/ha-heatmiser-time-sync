@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime
 import struct
 
+from .heating import HeatingState, decode_heating, encode_program, format_program
+
 
 class HeatmiserError(Exception):
     """Base Heatmiser communication error."""
@@ -85,13 +87,14 @@ def _datetime_payload(value: datetime) -> bytes:
 
 
 class HeatmiserClient:
-    """Minimal client that reads and updates only the thermostat clock."""
+    """Client for the thermostat clock and opt-in native heating controls."""
 
     def __init__(self, host: str, port: int, pin: str, timeout: float = 5.0) -> None:
         self.host = host
         self.port = port
         self.pin = int(pin)
         self.timeout = timeout
+        self.lock = asyncio.Lock()
 
     async def _exchange(self, request: bytes) -> tuple[int, bytes]:
         writer: asyncio.StreamWriter | None = None
@@ -103,7 +106,7 @@ class HeatmiserClient:
             await asyncio.wait_for(writer.drain(), self.timeout)
             header = await asyncio.wait_for(reader.readexactly(3), self.timeout)
             length = struct.unpack_from("<H", header, 1)[0]
-            if length < 5 or length > 65535:
+            if length < 5:
                 raise HeatmiserProtocolError("Invalid response length")
             remainder = await asyncio.wait_for(reader.readexactly(length - 3), self.timeout)
             return _decode_response(header + remainder)
@@ -113,12 +116,11 @@ class HeatmiserClient:
             if writer is not None:
                 writer.close()
                 try:
-                    await writer.wait_closed()
-                except OSError:
+                    await asyncio.wait_for(writer.wait_closed(), self.timeout)
+                except (OSError, TimeoutError):
                     pass
 
-    async def read_clock(self) -> tuple[datetime, str]:
-        """Read the current clock and model."""
+    async def _read_dcb(self) -> bytes:
         opcode, data = await self._exchange(
             _command(0x93, self.pin, struct.pack("<HH", 0, 0xFFFF))
         )
@@ -132,12 +134,21 @@ class HeatmiserClient:
         dcb = data[4:]
         if len(dcb) != length:
             raise HeatmiserProtocolError("Thermostat data block length mismatch")
-        return _decode_datetime(dcb)
+        return dcb
+
+    async def read_clock(self) -> tuple[datetime, str]:
+        """Read the current clock and model."""
+        return _decode_datetime(await self._read_dcb())
 
     async def write_clock(self, value: datetime) -> tuple[datetime, str]:
         """Write the clock and return the clock echoed by the thermostat."""
-        item = struct.pack("<HB", 43, 7) + _datetime_payload(value)
-        opcode, data = await self._exchange(_command(0xA3, self.pin, bytes((1,)) + item))
+        return _decode_datetime(await self._write_items([(43, _datetime_payload(value))]))
+
+    async def _write_items(self, items: list[tuple[int, bytes]]) -> bytes:
+        payload = bytes((len(items),)) + b"".join(
+            struct.pack("<HB", address, len(value)) + value for address, value in items
+        )
+        opcode, data = await self._exchange(_command(0xA3, self.pin, payload))
         if opcode != 0x94 or len(data) < 4:
             raise HeatmiserProtocolError("Unexpected write response")
         start, length = struct.unpack_from("<HH", data)
@@ -148,11 +159,57 @@ class HeatmiserClient:
         dcb = data[4:]
         if len(dcb) != length:
             raise HeatmiserProtocolError("Write response data block length mismatch")
-        return _decode_datetime(dcb)
+        return dcb
+
+    @staticmethod
+    def _heating(dcb: bytes) -> HeatingState:
+        try:
+            return decode_heating(dcb)
+        except ValueError as err:
+            raise HeatmiserProtocolError(str(err)) from err
+
+    async def read_heating(self) -> HeatingState:
+        async with self.lock:
+            return self._heating(await self._read_dcb())
+
+    async def set_target(self, target: float) -> HeatingState:
+        async with self.lock:
+            state = self._heating(await self._read_dcb())
+            if not state.enabled:
+                raise ValueError("Thermostat is in standby or frost mode")
+            if not state.limits[0] <= target <= state.limits[1] or int(target) != target:
+                raise ValueError("Target must be a whole degree within the allowed range")
+            result = self._heating(await self._write_items([(18, bytes((int(target),)))]))
+            if result.target != target:
+                raise HeatmiserProtocolError("Thermostat did not confirm the requested target")
+            return result
+
+    async def set_program(self, original: HeatingState, values: dict[str, str]) -> None:
+        async with self.lock:
+            current = self._heating(await self._read_dcb())
+            if (current.model, current.celsius, current.days, current.programs) != (
+                original.model, original.celsius, original.days, original.programs
+            ):
+                raise HeatmiserProtocolError("The program changed while editing")
+            base = 47 if len(current.days) == 2 else 103
+            items = []
+            expected = list(current.programs)
+            for index, day in enumerate(current.days):
+                if values[day].strip() != format_program(current.programs[index]):
+                    expected[index] = encode_program(values[day], current.limits)
+                    items.append((base + 12 * index, expected[index]))
+            if items:
+                result = self._heating(await self._write_items(items))
+                if result.days != current.days or any(
+                    format_program(actual) != format_program(wanted)
+                    for actual, wanted in zip(result.programs, expected, strict=True)
+                ):
+                    raise HeatmiserProtocolError("Thermostat did not confirm the requested program")
 
     async def sync_clock(self, now: datetime) -> SyncResult:
         """Read, update, and verify the thermostat clock."""
-        before, model = await self.read_clock()
-        requested = now.replace(tzinfo=None, microsecond=0)
-        after, returned_model = await self.write_clock(requested)
-        return SyncResult(before, requested, after, returned_model or model)
+        async with self.lock:
+            before, model = await self.read_clock()
+            requested = now.replace(tzinfo=None, microsecond=0)
+            after, returned_model = await self.write_clock(requested)
+            return SyncResult(before, requested, after, returned_model or model)
