@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import struct
 
-from .heating import HeatingState, decode_heating, encode_program, format_program
+from .heating import HeatingState, active_extra, decode_heating, encode_program, format_program
 
 
 class HeatmiserError(Exception):
@@ -179,10 +179,24 @@ class HeatmiserClient:
                 raise ValueError("Thermostat is in standby or frost mode")
             if not state.limits[0] <= target <= state.limits[1] or int(target) != target:
                 raise ValueError("Target must be a whole degree within the allowed range")
-            result = self._heating(await self._write_items([(18, bytes((int(target),)))]))
-            if result.target != target:
-                raise HeatmiserProtocolError("Thermostat did not confirm the requested target")
-            return result
+            return await self._write_target(int(target))
+
+    async def _write_target(self, target: int) -> HeatingState:
+        result = self._heating(await self._write_items([(18, bytes((target,)))]))
+        if result.target != target:
+            raise HeatmiserProtocolError("Thermostat did not confirm the requested target")
+        return result
+
+    async def update_schedule(self, options: dict, now: datetime, applied: datetime | None):
+        """Check and apply one software-only change under the device lock."""
+        async with self.lock:
+            state = self._heating(await self._read_dcb())
+            slot = active_extra(state, options, now)
+            if slot is None or (applied is not None and slot[0] <= applied):
+                return state, applied
+            if not state.enabled or state.holiday or state.hold_minutes:
+                return state, applied
+            return (state if state.target == slot[1] else await self._write_target(slot[1])), slot[0]
 
     async def set_program(self, original: HeatingState, values: dict[str, str]) -> None:
         async with self.lock:

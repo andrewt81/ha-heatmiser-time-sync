@@ -10,6 +10,7 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_ENABLE_CLIMATE,
+    CONF_EXTRA_PROGRAM,
     CONF_SYNC_INTERVAL,
     CONF_SYNC_ON_START,
     DEFAULT_NAME,
@@ -19,7 +20,7 @@ from .const import (
     DEFAULT_SYNC_ON_START,
     DOMAIN,
 )
-from .heating import format_program
+from .heating import render_program, split_program
 from .protocol import HeatmiserAuthError, HeatmiserClient, HeatmiserError
 
 
@@ -84,7 +85,7 @@ class HeatmiserOptionsFlow(OptionsFlow):
 
     async def async_step_settings(self, user_input=None) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            return self.async_create_entry(data={**self.config_entry.options, **user_input})
         return self.async_show_form(
             step_id="settings",
             data_schema=vol.Schema(
@@ -125,18 +126,33 @@ class HeatmiserOptionsFlow(OptionsFlow):
                 return self.async_abort(reason="program_unavailable")
         else:
             try:
-                await manager.client.set_program(self._program_state, user_input)
+                state = self._program_state
+                native, extras = {}, {}
+                for day in state.days:
+                    native[day], extras[day] = split_program(user_input[day], state.limits)
+                await manager.client.set_program(state, native)
             except ValueError:
                 errors["base"] = "invalid_program"
             except HeatmiserError:
                 return self.async_abort(reason="program_unconfirmed")
             else:
-                # Save the same options: program data lives only on the Heatmiser.
-                return self.async_create_entry(data=dict(self.config_entry.options))
+                options = dict(self.config_entry.options)
+                if any(extras.values()):
+                    options[CONF_EXTRA_PROGRAM] = {
+                        "celsius": state.celsius, "days": list(state.days), "periods": extras,
+                    }
+                else:
+                    options.pop(CONF_EXTRA_PROGRAM, None)
+                return self.async_create_entry(data=options)
 
         state = self._program_state
+        extra_options = self.config_entry.options.get(CONF_EXTRA_PROGRAM, {})
+        extras = extra_options.get("periods", {}) if (
+            extra_options.get("celsius") == state.celsius
+            and extra_options.get("days") == list(state.days)
+        ) else {}
         defaults = user_input if user_input is not None else {
-            day: format_program(program)
+            day: render_program(program, extras.get(day, ""))
             for day, program in zip(state.days, state.programs, strict=True)
         }
         return self.async_show_form(

@@ -1,6 +1,7 @@
 """Native program tests using simulated device frames, not live thermostats."""
 
 import asyncio
+from datetime import datetime
 import struct
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -8,7 +9,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 from custom_components.heatmiser_time_sync.config_flow import HeatmiserOptionsFlow
-from custom_components.heatmiser_time_sync.heating import decode_heating, encode_program
+from custom_components.heatmiser_time_sync.heating import (
+    active_extra, decode_heating, encode_program, render_program, split_program,
+)
 from custom_components.heatmiser_time_sync.protocol import (
     HeatmiserClient,
     HeatmiserProtocolError,
@@ -101,3 +104,55 @@ def test_program_editor_prefills_and_preserves_existing_options():
         client.set_program.assert_awaited_once_with(state, values)
 
     asyncio.run(exercise())
+
+
+def test_eight_ordered_periods_round_trip():
+    raw = "\n".join(f"{'+ ' if hour % 2 else ''}{hour:02}:00 = 20" for hour in range(6, 14))
+    native, extra = split_program(raw, (5, 35))
+    assert len(native.splitlines()) == len(extra.splitlines()) == 4
+    assert render_program(encode_program(native, (5, 35)), extra) == raw
+    with pytest.raises(ValueError):
+        split_program(raw + "\n+ 14:00 = 21", (5, 35))
+    with pytest.raises(ValueError):
+        split_program("06:00 = 21\n+ 06:00 = 22", (5, 35))
+
+
+def test_latest_native_or_extra_across_midnight_and_weekend():
+    native = encode_program("06:00 = 20\n18:00 = 21", (5, 35))
+    state = decode_heating(block(2, False, native * 2))
+    options = {
+        "celsius": True, "days": list(state.days),
+        "periods": {"weekday": "22:00 = 18", "weekend": "09:00 = 19"},
+    }
+    assert active_extra(state, options, datetime(2026, 12, 5, 2)) == (
+        datetime(2026, 12, 4, 22), 18
+    )
+    assert active_extra(state, options, datetime(2026, 12, 5, 7)) is None
+    assert active_extra(state, options, datetime(2026, 12, 5, 9))[1] == 19
+    assert active_extra(state, {**options, "celsius": False}, datetime(2026, 12, 5, 9)) is None
+
+
+@pytest.mark.parametrize("blocked", [None, 21, 23, 30, 31])
+def test_extra_writes_once_and_respects_device_modes(blocked):
+    native = encode_program("06:00 = 20\n18:00 = 21", (5, 35))
+    before = bytearray(block(2, False, native * 2))
+    after = bytearray(before)
+    after[18] = 18
+    if blocked is not None:
+        before[blocked] = 0 if blocked == 21 else 1
+    options = {
+        "celsius": True, "days": ["weekday", "weekend"],
+        "periods": {"weekend": "09:00 = 18"},
+    }
+    client = HeatmiserClient("test", 8068, "0000")
+    client._exchange = AsyncMock(side_effect=[response(before), response(after), response(before)])
+    now = datetime(2026, 12, 5, 9, 20)
+    result, applied = asyncio.run(client.update_schedule(options, now, None))
+    if blocked is not None:
+        assert applied is None
+        assert client._exchange.await_count == 1
+    else:
+        assert result.target == 18 and applied == datetime(2026, 12, 5, 9)
+        assert client._exchange.await_args.args[0][5:-2] == b"\x01\x12\x00\x01\x12"
+        asyncio.run(client.update_schedule(options, now, applied))
+        assert client._exchange.await_count == 3

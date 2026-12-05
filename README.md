@@ -64,13 +64,23 @@ configurable only on the physical thermostat.
 
 Open **Configure → Heating program** to read and edit the thermostat's current
 program. Enter one period per line (for example `06:30 = 20`) in the device's
-temperature unit. You can edit up to four setpoint changes per day or day group.
+temperature unit. You can edit up to eight setpoint changes per day or day group:
+up to four native lines and up to four additional lines prefixed with `+`
+(for example, `+ 09:00 = 18`). Keep at least one native line in each group that
+has additional lines. Enter all lines in chronological order.
 The editor uses the device's existing 7-day or 5+2-day program mode. Setpoints
 are whole degrees. Manual target changes use the thermostat's native override
 behavior and do not rewrite the schedule. The integration does not control hot
 water or switch the heating relay directly.
 
-The thermostat runs its saved schedule even when Home Assistant is offline.
+Only the native lines are written to the thermostat. Home Assistant checks
+additional lines about once a minute, skips standby, frost, holiday and
+timed holds, and applies the current additional slot after reconnecting if
+it has not already applied it. It does not replay missed slots or write
+continuously. After a Home Assistant restart or integration reload, the
+current additional slot may be applied again, replacing a manual setpoint.
+The thermostat runs its saved native schedule even when Home Assistant is
+offline; the last setpoint remains subject to the thermostat's own program.
 
 ## Credits and licence
 

@@ -20,14 +20,14 @@
   },
   "options": {
     "abort": {"not_loaded":"The thermostat integration is not active.","program_unavailable":"Could not read the native program.","program_unconfirmed":"Save was not confirmed. Reopen the program to check the device's values."},
-    "error": {"invalid_program":"Enter 1 to 4 periods in ascending order with valid whole-degree temperatures."},
+    "error": {"invalid_program":"Use unique times and whole-degree temperatures. At most 4 native and 4 + periods, in ascending order."},
     "step": {
       "init": {
         "menu_options": {"settings":"Settings","program":"Heating program"}
       },
       "program": {
         "title": "Heating program",
-        "description": "One period per line: HH:MM = temperature in {unit}, e.g. 06:30 = 20. The program is saved on the thermostat.",
+        "description": "One period per line, in {unit}. Example: 06:30 = 20 on the thermostat; + 09:00 = 18 in Home Assistant. When using + periods, keep at least one native period.",
         "data": {"mon":"Monday","tue":"Tuesday","wed":"Wednesday","thu":"Thursday","fri":"Friday","sat":"Saturday","sun":"Sunday","weekday":"Weekdays","weekend":"Weekend"}
       },
       "settings": {

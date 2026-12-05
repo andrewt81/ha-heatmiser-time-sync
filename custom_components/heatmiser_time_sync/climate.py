@@ -1,13 +1,17 @@
 """Expose the native heating state and its current temperature target."""
 
+import asyncio
 from datetime import timedelta
 
 from homeassistant.components.climate import ClimateEntity, ClimateEntityFeature
 from homeassistant.components.climate.const import HVACAction, HVACMode
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 
+from .const import CONF_EXTRA_PROGRAM
 from .entity import HeatmiserEntity
+from .heating import active_extra
 from .protocol import HeatmiserError
 
 SCAN_INTERVAL = timedelta(seconds=60)
@@ -30,6 +34,9 @@ class HeatmiserClimate(HeatmiserEntity, ClimateEntity):
     def __init__(self, entry):
         super().__init__(entry)
         self._attr_unique_id = f"{entry.entry_id}_climate"
+        self._extra_program = entry.options.get(CONF_EXTRA_PROGRAM, {})
+        self._applied = None
+        self._control_lock = asyncio.Lock()
 
     def _apply(self, state):
         self._attr_available = True
@@ -51,10 +58,17 @@ class HeatmiserClimate(HeatmiserEntity, ClimateEntity):
         }
 
     async def async_update(self):
-        try:
-            self._apply(await self.manager.client.read_heating())
-        except HeatmiserError:
-            self._attr_available = False
+        async with self._control_lock:
+            try:
+                if self._extra_program:
+                    state, self._applied = await self.manager.client.update_schedule(
+                        self._extra_program, dt_util.now(), self._applied
+                    )
+                else:
+                    state = await self.manager.client.read_heating()
+                self._apply(state)
+            except HeatmiserError:
+                self._attr_available = False
 
     async def async_set_hvac_mode(self, hvac_mode):
         if hvac_mode != self.hvac_mode:
@@ -63,8 +77,12 @@ class HeatmiserClimate(HeatmiserEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs):
         if ATTR_TEMPERATURE not in kwargs:
             return
-        try:
-            self._apply(await self.manager.client.set_target(kwargs[ATTR_TEMPERATURE]))
-        except (HeatmiserError, ValueError) as err:
-            raise HomeAssistantError(str(err)) from err
+        async with self._control_lock:
+            try:
+                state = await self.manager.client.set_target(kwargs[ATTR_TEMPERATURE])
+                self._apply(state)
+                if slot := active_extra(state, self._extra_program, dt_util.now()):
+                    self._applied = max(self._applied, slot[0]) if self._applied else slot[0]
+            except (HeatmiserError, ValueError) as err:
+                raise HomeAssistantError(str(err)) from err
         self.async_write_ha_state()
